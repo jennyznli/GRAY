@@ -1,17 +1,17 @@
-# gray pipeline 
-project:
-  # alignment
-  fastq_config: "config/fastq.yml"
+# gray pipeline
+reference:
+  fasta: "/home/jennyzli/resources/Genomes/Human/hg38_masked/Homo_sapiens_assembly38_masked.fasta"   
+
+panel:
+  prefix: "IDT-Target-HYB-PreCancer.hg38"
+  raw_targets: "input/Targets-XGEN.FB037FC25D2F4BA7A4BBF676810B2ED6.bed"
+  raw_probes: "input/Probes-XGEN.FB037FC25D2F4BA7A4BBF676810B2ED6.bed"
+  slop_bp: 50
+
+alignment:
+  fastq_config: "config/1_fastq.yml"
   sample_list: "input/sample.list"
   bam_table: "input/bam.table"
-
-reference:
-  fasta: "/home/jennyzli/resources/Genomes/Human/hg38/fa/Homo_sapiens_assembly38.fasta"
-  fai: "/home/jennyzli/resources/Genomes/Human/hg38/fa/Homo_sapiens_assembly38.fasta.fai"
-  dict: "/home/jennyzli/resources/Genomes/Human/hg38/fa/Homo_sapiens_assembly38.dict"
-
-resources:
-  # alignment
   qc_targets_bed: "/home/jennyzli/jenny/29-gray/bed/IDT-Target-HYB-PreCancer.hg38.targets.merged.bed"
   target_interval_list: "/home/jennyzli/jenny/29-gray/bed/IDT-Target-HYB-PreCancer.hg38.targets.merged.interval_list"
   bait_interval_list: "/home/jennyzli/jenny/29-gray/bed/IDT-Target-HYB-PreCancer.hg38.probes.merged.interval_list"
@@ -20,50 +20,55 @@ resources:
     - "/project/knathans_shared/resources/Genomes/Human/hg38/beta/Homo_sapiens_assembly38.known_indels.vcf.gz"
     - "/project/knathans_shared/resources/Genomes/Human/hg38/beta/Homo_sapiens_assembly38.dbsnp.vcf.gz"
     - "/project/knathans_shared/resources/Genomes/Human/hg38/Mills_and_1000G_gold_standard.indels.hg38.vcf.gz"
-  # calling + filtering
+  mosdepth:
+    thresholds: "100,500,1000,1500,2000,2500"
+    mapq: 20
+
+calls:
+  cases_tsv: "input/cases.joint.tsv"
   targets_bed: "/home/jennyzli/jenny/29-gray/bed/IDT-Target-HYB-PreCancer.hg38.targets.slop50.merged.bed"
+  
+  callers: [mutect2, vardict]
+  
+  pon: false
   gnomad: "/home/jennyzli/software/mutect2/af-only-gnomad.hg38.vcf.gz"                            # known germline variants
   variants_for_contamination: "/home/jennyzli/software/mutect2/small_exac_common_3.hg38.vcf.gz"   # common variants w/ AFs
   masked_intervals: ""
-
-samples:
-  cases_tsv: "input/gray_sample_ids_bams.tsv"     # sample_id<TAB>cram_or_bam_path
-
-# mutect2
-pon:
-  name: "mutect2"
-  use_pon: false
-
-analysis:
-  label: "no_pon"
-
-parameters:
   m2_extra_args: ""
   m2_extra_filtering_args: ""
+
   vardict_af_thr: 0.001
 
-# annotation
+  # merge + join
+  min_dp: 100
+  max_len: 100
+  min_ad_snv: 5
+  min_ad_indel: 10
+  strand_min: 0.1
+  both_callers: true
+  mutect2_ignore_tags: [germline, clustered_events, multiallelic]
+
+vep:
+  container: "/appl/containers/ensembl-vep_release_116.0.sif"
+  cache_version: 116
+  vep_dir: "/home/jennyzli/.vep"
+  resources_dir: "/home/jennyzli/resources"
+  plugins:
+    NMD: ""
+    REVEL: "/opt/vep/.vep/revel/revel_grch38.tsv.gz"
+    SpliceAI: "snv=/opt/vep/.vep/spliceai/spliceai_scores.raw.snv.hg38.vcf.gz,indel=/opt/vep/.vep/spliceai/spliceai_scores.raw.indel.hg38.vcf.gz"
+    UTRAnnotator: "/opt/vep/.vep/Plugins/UTRannotator/uORF_5UTR_GRCh38_PUBLIC.txt"
+    AlphaMissense: "file=/opt/vep/.vep/alphamissense/AlphaMissense_GRCh38.tsv.gz"
+    MaveDB: "file=/opt/vep/.vep/mavedb/MaveDB_variants.tsv.gz"
+    LoF: "loftee_path:/opt/vep/.vep/Plugins/loftee/,human_ancestor_fa:/opt/vep/.vep/Plugins/GRCh38/human_ancestor.fa.gz,conservation_file:/opt/vep/.vep/Plugins/GRCh38/loftee.sql,gerp_bigwig:/opt/vep/.vep/Plugins/GRCh38/gerp_conservation_scores.homo_sapiens.GRCh38.bw"
+  custom:
+    ClinVar: "/opt/vep/.vep/clinvar/vcf_GRCh38/clinvar.autogvp.vcf.gz,ClinVar,vcf,exact,0,CLNSIG,CLNREVSTAT,CLNDN,AutoGVP,ONC,ONCREVSTAT,ONCDN,ONCCONF,SCI,SCIREVSTAT,SCIDN"
+
 oncokb:
   cache: "oncokb/cache.GRCh38.tsv"
   tumor_type: "BRCA"
 
-# somatic filtering (rules/filter.smk)
-filter:
-  outdir: "filter"
-  genes: "input/IDT-Target-HYB-PreCancer.genes.txt"   # one per line; "" = no restriction
-  min_dp: 100
-  max_len: 100              # REF and ALT <= this many bp
-  min_ad_snv: 5             # pass_minad
-  min_ad_indel: 10
-  strand_min: 0.1           # pass_strand: alt fwd fraction within [strand_min, 1 - strand_min]
-  callers:                  # cohort vep csv per caller
-    mutect2_no_pon: "mutect2/all_samples.mutect2.no_pon.vep.csv"
-    vardict: "vardict/all_samples.vardict.vep.csv"
-  merge:                    # which of the callers above is which (drop one for a single caller)
-    mutect2: mutect2_no_pon
-    vardict: vardict
-  both_callers: true        # keep only calls made by both callers 
-  mutect2_ignore_tags: [germline, clustered_events, multiallelic]   # Mutect2 FILTER tags that don't fail a call
-  reports: "reports/filter"                 # stats tsvs
-  whitelist_dir: "whitelist"               
-  hotspots: "whitelist/20261116_hotspot_rules.tsv"   
+prioritize:
+  genes: "input/IDT-Target-HYB-PreCancer.genes.txt"
+  whitelist_dir: "whitelist"
+  hotspots: "whitelist/20261116_hotspot_rules.tsv"
