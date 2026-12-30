@@ -1,22 +1,18 @@
 """
-Merge the callers' sequence.py outputs into one row per call (Sample.ID + variant + Gene).
+Merge the callers' 3a_sequence.py outputs into one row per call (Sample.ID + variant).
 
-    python scripts/merge.py
-        --mutect2 filter/mutect2_no_pon/sequence.csv \
-        --vardict filter/vardict/sequence.csv \
-        -o filter/merged.csv
-        --removed filter/merged_removed.csv
-        --stats reports/filter/merged_stats.tsv
+    python scripts/3b_merge.py --mutect2 calls/mutect2/sequence.csv --vardict calls/vardict/sequence.csv \
+        -o calls/merged.csv --removed calls/merged_removed.csv --stats reports/calls/merged_stats.tsv
 
 Kept: called by both callers (--both), and at least one caller passes each of (not necessarily the same caller)
   pass_filter  Mutect2: no FILTER tag other than PASS / --mutect2-ignore; VarDict: FILTER == PASS
-  pass_minad   sequence.py
-  pass_strand  sequence.py
+  pass_minad   3a_sequence.py
+  pass_strand  3a_sequence.py
 The rest go to --removed (same columns).
 
 Columns
-  annotation                                      from Mutect2 when it has the call, else VarDict
-  Sample.Depth / AltDepth / AltFrac               mean over the callers that have the call (AltFrac = mean of AltDepth / Depth)
+  ID                                              from Mutect2 when it has the call, else VarDict
+  Sample.Depth / AltDepth / AltFrac               mean over the callers that have the call (AltFrac = mean of the callers' own VAFs)
   callers                                         Mutect2;VarDict / Mutect2 / VarDict
   <Caller>.<col>                                  per caller ('.' / NA when the caller lacks the call)
   pass_filter, pass_minad, pass_strand            TRUE in at least one caller
@@ -31,7 +27,7 @@ PER_CALLER={'FILTER':'FILTER','Sample.Depth':'Depth','Sample.AltDepth':'AltDepth
             'Sample.AltRev':'AltRev','FORMAT':'FORMAT','pass_minad':'pass_minad','pass_strand':'pass_strand'}
 SHARED=('Sample.Depth','Sample.AltDepth','Sample.AltFrac')     # also kept under their own name, averaged
 FLAGS=('pass_filter','pass_minad','pass_strand')
-KEY=('Sample.ID','Chr','Start','REF','ALT','Gene')
+KEY=('Sample.ID','Chr','Start','REF','ALT')
 
 
 def num(v):
@@ -96,7 +92,7 @@ def main(argv=None):
             dp=[num(x['Sample.Depth']) for x in rows.values()]
             ad=[num(x['Sample.AltDepth']) for x in rows.values()]
             out['Sample.Depth'],out['Sample.AltDepth']=mean(dp),mean(ad)
-            out['Sample.AltFrac']=mean(x/d if x is not None and d else None for x,d in zip(ad,dp))
+            out['Sample.AltFrac']=mean(num(x['Sample.AltFrac']) for x in rows.values())
             for caller in paths:
                 x=rows.get(caller,{})
                 out[f'{caller}.pass_filter']=x.get('pass_filter','NA')

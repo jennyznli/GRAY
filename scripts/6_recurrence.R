@@ -1,4 +1,4 @@
-# Recurrence exploration on the both-caller calls (whitelist.py output) -> pick cutoffs for recurrence.py.
+# Recurrence exploration on the both-caller calls (4c_whitelist.py output) -> pick cutoffs for recurrence.py.
 # Run section by section in RStudio. sample_freq = samples carrying the exact variant / all samples.
 library(dplyr)
 library(tidyr)

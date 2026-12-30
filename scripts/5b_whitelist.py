@@ -1,13 +1,9 @@
 """
-Whitelist flags on the merged calls: CHIP whitelist + tumour hotspots.
+Whitelist flags on the eligible sites (5a_functional.py): CHIP whitelist + tumour hotspots.
 
-    python scripts/whitelist.py
-        -i filter/merged.csv \
-        -o filter/whitelist.csv
-        --protected filter/whitelist_protected.csv
-        --stats reports/filter/whitelist_stats.tsv \
-        --whitelist-dir whitelist
-        --hotspots whitelist/YYYYMMDD_hotspot_rules.tsv
+    python scripts/5b_whitelist.py -i prioritize/sites.functional.csv -o prioritize/sites.whitelist.csv \
+        --protected prioritize/sites_protected.csv --stats reports/prioritize/whitelist_stats.tsv \
+        --whitelist-dir whitelist --hotspots whitelist/YYYYMMDD_hotspot_rules.tsv
 
 Whitelist dir (latest file per pattern):
   *_chip_gene_list.txt
@@ -266,7 +262,7 @@ def load_hotspots(path):
 
 def main(argv=None):
     p=argparse.ArgumentParser()
-    p.add_argument('-i','--input',required=True,help='merged.csv')
+    p.add_argument('-i','--input',required=True,help='sites csv')
     p.add_argument('-o','--output',required=True)
     p.add_argument('--protected',required=True,help='the protected rows only')
     p.add_argument('--stats',required=True)
@@ -293,14 +289,14 @@ def main(argv=None):
             x['wl_hotspot']=str(bool(hits)).upper()
             x['wl_hotspot_rule']='; '.join(hits) or '.'
             x['protected']=str('TRUE' in (x['wl_whitelist'],x['wl_manualreview'],x['wl_hotspot'])).upper()
-            n['calls']+=1
+            n['sites']+=1
             for c in ('wl_whitelist','wl_manualreview','wl_hotspot','protected'):
                 n[c]+=x[c]=='TRUE'
             w.writerow(x)
             if x['protected']=='TRUE':
                 w_pr.writerow(x)
 
-    order=['calls','wl_whitelist','wl_manualreview','wl_hotspot','protected']
+    order=['sites','wl_whitelist','wl_manualreview','wl_hotspot','protected']
     with open(a.stats,'w') as fs:
         fs.write('step\tn\n'+''.join(f'{k}\t{n[k]}\n' for k in order))
     print(', '.join(f'{k}={n[k]}' for k in order)+f' -> {a.output}')

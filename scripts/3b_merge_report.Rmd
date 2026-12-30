@@ -9,9 +9,9 @@ output:
       collapsed: false
 date: "`r Sys.Date()`"
 params:
-  merged: "filter/merged.csv"              # merge.py kept calls (absolute path when rendering)
-  removed: "filter/merged_removed.csv"     # merge.py removed calls
-  out_dir: "filter"                        # caller-only csvs are written here
+  merged: "calls/merged.csv"               # 3b_merge.py kept calls (absolute path when rendering)
+  removed: "calls/merged_removed.csv"      # 3b_merge.py removed calls
+  out_dir: "calls"                         # caller-only csvs are written here
 ---
 
 ```{r setup, echo=FALSE, message=FALSE, warning=FALSE}
@@ -40,7 +40,7 @@ COLS <- c("both" = "grey35", "Mutect2 only" = "#2C7FB8", "VarDict only" = "#D95F
 theme_set(theme_bw(base_size = 12))
 ```
 
-Kept = at least one caller passes the FILTER rule, `pass_minad` and `pass_strand` (merge.py).
+Kept = at least one caller passes the FILTER rule, `pass_minad` and `pass_strand` (3b_merge.py).
 Shared `Sample.Depth` / `Sample.AltDepth` / `Sample.AltFrac` are the mean over the callers that have the call.
 
 # Calls by caller

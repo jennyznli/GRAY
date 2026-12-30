@@ -1,22 +1,21 @@
 """
-Add OncoKB somatic oncogenicity / mutation effect / hotspot + gene type to the merged
-VEP csv (output of annotate.smk merge_samples). Unique variants are queried once via
+Add OncoKB somatic oncogenicity / mutation effect / hotspot + gene type to a VEP csv
+Unique variants are queried once via
 POST /annotate/mutations/byGenomicChange (GRCh38) and cached in a TSV keyed on
 Chr_Start_REF_ALT, so reruns and other callers/labels only query new variants.
 
-    python scripts/oncokb_annotate.py -i all_samples.mutect2.no_pon.vep.csv \
-        -o all_samples.mutect2.no_pon.vep.oncokb.csv --cache oncokb/cache.GRCh38.tsv \
+    python scripts/4_oncokb_annotate.py -i annotate/sites.vep.csv \
+        -o annotate/sites.vep.oncokb.csv --cache oncokb/cache.GRCh38.tsv \
         --tumor-type BRCA
 
---tumor-type is an OncoTree code (e.g. BRCA) applied to every query. Oncogenic/MutationEffect/
-Hotspot/VariantExist are curated tumor-type-agnostic and don't change with it; it only
+--tumor-type is an OncoTree code (e.g. BRCA) applied to every query. 
+- Oncogenic/MutationEffect/Hotspot/VariantExist are curated tumor-type-agnostic and don't change with it; it only
 unlocks the treatment-level fields (HighestSensitiveLevel/HighestResistanceLevel/Treatments).
 OncoTree is hierarchical, so a general code like BRCA still picks up evidence for subtypes
 under it (IDC, ILC, DCIS, ...). Omit it to skip those fields entirely. Cache entries are
 re-queried if the tumor type used to annotate them doesn't match the current run's.
 
-Token: $ONCOKB_TOKEN, else --token-file (default ~/.oncokb_token). Never put it in config/git.
-Stdlib only (urllib) so the vep_parser env needs nothing extra.
+Token: $ONCOKB_TOKEN, else --token-file (default ~/.oncokb_token). 
 """
 import os
 import csv
@@ -163,7 +162,7 @@ def parse_response(r,data_version,tumor_type):
 
 def get_args(argv):
     p=argparse.ArgumentParser()
-    p.add_argument('-i','--input_csv',required=True,help='Input: merged vep csv from annotate.smk merge_samples.')
+    p.add_argument('-i','--input_csv',required=True,help='Input: vep csv (sites.vep.csv in 4_annotate.smk).')
     p.add_argument('-o','--output_csv',required=True,help='Output: input csv + OncoKB columns.')
     p.add_argument('-c','--cache',required=True,help='TSV cache of OncoKB results, shared across callers/labels.')
     p.add_argument('-t','--token-file',default='~/.oncokb_token',help='File holding the OncoKB API token (used if $ONCOKB_TOKEN unset).')

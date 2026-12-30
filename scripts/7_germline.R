@@ -1,4 +1,4 @@
-# Germline + functional filters on the calls kept by recurrence.R (local stand-in for germline.py / functional.py).
+# Germline + functional filters on the calls kept by 5_recurrence.R (local stand-in for germline.py / functional.py).
 # Germline   = gnomAD max AF > GNOMAD_AF, or VAF > VAF_MAX; protected calls are exempt.
 # Functional = on what is left: LoF level 3 / 4 removed, MANE Select transcripts only.
 # Final sets = CH (CHIP whitelist), then somatic main / secondary for the rest.
@@ -140,17 +140,12 @@ save_fig("03_final_vaf_by_lof", width = 7, height = 4.5)
 ONCOKB_MAIN <- c("Oncogenic", "Likely Oncogenic")
 PLP <- c("Pathogenic", "Likely_pathogenic", "Pathogenic/Likely_pathogenic")
 
-# OncoKB per variant + gene, from the per-caller oncokb csvs (first annotated value)
-# bc we didn't merge right 
-oncokb <- bind_rows(lapply(c("data/all_samples.mutect2.no_pon.vep.oncokb.csv", "data/all_samples.vardict.vep.oncokb.csv"), function(f)
-  fread(here(f), select = c("ID", "Gene", "OncoKB.Oncogenic"), colClasses = "character"))) %>%
-  as_tibble() %>%
-  arrange(OncoKB.Oncogenic == ".") %>%
-  distinct(ID, Gene, .keep_all = TRUE)
+# OncoKB.Oncogenic comes with the calls: 3_annotate.smk's oncokb step annotates the unique sites before the join
+if (!"OncoKB.Oncogenic" %in% names(calls))
+  stop("no OncoKB.Oncogenic column -- rerun 3_annotate.smk (oncokb) -> 4_filter.smk -> 5_recurrence.R")
 
 calls <- calls %>%
-  left_join(oncokb, by = c("ID", "Gene")) %>%
-  mutate(OncoKB.Oncogenic = coalesce(OncoKB.Oncogenic, "not_annotated"),
+  mutate(OncoKB.Oncogenic = if_else(OncoKB.Oncogenic %in% c("", "."), "not_annotated", OncoKB.Oncogenic),
          set = case_when(wl_whitelist == "TRUE" ~ "ch",
                          AutoGVP %in% PLP | ClinVar.SIG %in% PLP | OncoKB.Oncogenic %in% ONCOKB_MAIN ~ "somatic_main",
                          TRUE ~ "somatic_secondary"))

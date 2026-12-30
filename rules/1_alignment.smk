@@ -44,7 +44,7 @@ def get_fastqs(wildcards):
 LIBRARY={}  # sample -> library field from FASTQ names (2nd '_' field), used for final BAM name + RGLB
 FASTQS={}   # sample -> {fastq stem: path}, for FastQC
 
-with open(config['project']['fastq_config']) as file:
+with open(config['alignment']['fastq_config']) as file:
     FILES=yaml.load(file,Loader=yaml.BaseLoader)
     for sample in list(FILES.keys()):
         val=FILES[sample]
@@ -91,7 +91,7 @@ with open(config['project']['fastq_config']) as file:
         LIBRARY[sample]=libs.pop()
         FASTQS[sample]=fqs
 
-with open(config['project']['sample_list']) as file:
+with open(config['alignment']['sample_list']) as file:
     SAMPLES=file.read().splitlines()
 for sample in SAMPLES:
     if sample not in FILES:
@@ -103,20 +103,25 @@ for sample in SAMPLES:
     os.makedirs(f"alignment/{sample}/fastqc",exist_ok=True)
     os.makedirs(f"alignment/{sample}/mosdepth",exist_ok=True)
 
-if not config['resources'].get('bqsr_known_sites'):
-    sys.exit("ERROR: resources.bqsr_known_sites is empty in the config; BaseRecalibrator needs at least one known-sites VCF")
+if not config['alignment'].get('bqsr_known_sites'):
+    sys.exit("ERROR: alignment.bqsr_known_sites is empty in the config; BaseRecalibrator needs at least one known-sites VCF")
 
 # Resource files are params (not inputs), so a dry run wouldn't notice them missing -- check up front
 _resources=[config['reference']['fasta'],
-            config['resources']['qc_targets_bed'],
-            config['resources']['target_interval_list'],
-            config['resources']['bait_interval_list'],
-            config['resources']['bqsr_intervals']]
-for vcf in config['resources']['bqsr_known_sites']:
+            config['alignment']['qc_targets_bed'],
+            config['alignment']['target_interval_list'],
+            config['alignment']['bait_interval_list'],
+            config['alignment']['bqsr_intervals']]
+for vcf in config['alignment']['bqsr_known_sites']:
     _resources+=[vcf,vcf+'.tbi']
 _missing=[f for f in _resources if not os.path.exists(f)]
 if _missing:
-    sys.exit("ERROR: missing resource files (run process_targets_bed.sh / index known-sites VCFs?):\n  "+"\n  ".join(_missing))
+    sys.exit("ERROR: missing resource files (run 0_process_targets_bed.sh / index known-sites VCFs?):\n  "+"\n  ".join(_missing))
+
+MD=config['alignment'].get('mosdepth',{})
+MOSDEPTH=MD.get('path','mosdepth')
+MD_THRESHOLDS=MD.get('thresholds','100,500,1000,1500,2000,2500')
+MD_MAPQ=MD.get('mapq',20)
 
 QC_SUFFIXES=[
     'validation.txt',
@@ -130,7 +135,7 @@ QC_SUFFIXES=[
 # Every per-sample QC file -- requested by aln_all and gathered by multiqc
 ALL_QC=(
     [f"{bam_stem(s)}.{suffix}" for s in SAMPLES for suffix in QC_SUFFIXES]
-    +[f"alignment/{s}/mosdepth/{s}_{LIBRARY[s]}.{m}.summary.txt" for s in SAMPLES for m in ('mosdepth','raw.mosdepth')]
+    +[f"alignment/{s}/mosdepth/{s}_{LIBRARY[s]}.mosdepth.summary.txt" for s in SAMPLES]
     +[f"alignment/{s}/fastqc/{fq}_fastqc.zip" for s in SAMPLES for fq in FASTQS[s]]
 )
 
@@ -142,12 +147,12 @@ rule aln_all:
     input:
         [f"{bam_stem(s)}.bam" for s in SAMPLES],
         ALL_QC,
-        config['project']['bam_table'],
+        config['alignment']['bam_table'],
         "multiqc/multiqc_report.html"
 
 rule bam_table:
     input:
-        config['project']['bam_table']
+        config['alignment']['bam_table']
 
 rule fastqc:
     input:
@@ -174,12 +179,12 @@ rule bwa_mem:
     params:
         fasta=config['reference']['fasta']
     threads:
-        4
+        8
     resources:
         mem_mb=49152
     shell:
         """
-        (bwa-mem2 mem -M -t {threads} \
+        (bwa mem -M -t {threads} \
             {params.fasta} \
             {input.R1} {input.R2} |
         samtools view -b -o {output}) &> {log}
@@ -269,8 +274,8 @@ rule base_recalibrator:
         "alignment/{sample}/logs/{sample}_{lb}.BaseRecalibrator.log"
     params:
         fasta=config['reference']['fasta'],
-        intervals=config['resources']['bqsr_intervals'],
-        known_sites=" ".join(f"--known-sites {f}" for f in config['resources']['bqsr_known_sites']),
+        intervals=config['alignment']['bqsr_intervals'],
+        known_sites=" ".join(f"--known-sites {f}" for f in config['alignment']['bqsr_known_sites']),
         memory="10240m"
     resources:
         mem_mb=14336
@@ -395,8 +400,8 @@ rule collect_hs_metrics:
         "alignment/{sample}/logs/{sample}_{lb}.CollectHsMetrics.log"
     params:
         fasta=config['reference']['fasta'],
-        targets=config['resources']['target_interval_list'],
-        baits=config['resources']['bait_interval_list'],
+        targets=config['alignment']['target_interval_list'],
+        baits=config['alignment']['bait_interval_list'],
         memory="10240m"
     resources:
         mem_mb=14336
@@ -420,50 +425,25 @@ rule mosdepth:
         global_dist="alignment/{sample}/mosdepth/{sample}_{lb}.mosdepth.global.dist.txt",
         region_dist="alignment/{sample}/mosdepth/{sample}_{lb}.mosdepth.region.dist.txt",
         regions="alignment/{sample}/mosdepth/{sample}_{lb}.regions.bed.gz",
-        thresholds="alignment/{sample}/mosdepth/{sample}_{lb}.thresholds.bed.gz",
-        per_base="alignment/{sample}/mosdepth/{sample}_{lb}.per-base.bed.gz"
+        thresholds="alignment/{sample}/mosdepth/{sample}_{lb}.thresholds.bed.gz"
     log:
         "alignment/{sample}/logs/{sample}_{lb}.mosdepth.log"
     params:
         prefix="alignment/{sample}/mosdepth/{sample}_{lb}",
-        targets=config['resources']['qc_targets_bed']
+        targets=config['alignment']['qc_targets_bed'],
+        fasta=config['reference']['fasta']
     threads:
         4
     shell:
         """
-        mosdepth \
+        {MOSDEPTH} \
             --threads {threads} \
+            --fasta {params.fasta} \
+            --no-per-base \
+            --mapq {MD_MAPQ} \
+            --flag 3844 \
             --by {params.targets} \
-            --thresholds 50,100,250,500,1000 \
-            {params.prefix} \
-            {input.bam} &> {log}
-        """
-
-rule mosdepth_raw:
-    input:
-        bam="alignment/{sample}/{sample}_{lb}.bam",
-        bai="alignment/{sample}/{sample}_{lb}.bam.bai"
-    output:
-        summary="alignment/{sample}/mosdepth/{sample}_{lb}.raw.mosdepth.summary.txt",
-        global_dist="alignment/{sample}/mosdepth/{sample}_{lb}.raw.mosdepth.global.dist.txt",
-        region_dist="alignment/{sample}/mosdepth/{sample}_{lb}.raw.mosdepth.region.dist.txt",
-        regions="alignment/{sample}/mosdepth/{sample}_{lb}.raw.regions.bed.gz",
-        thresholds="alignment/{sample}/mosdepth/{sample}_{lb}.raw.thresholds.bed.gz"
-    log:
-        "alignment/{sample}/logs/{sample}_{lb}.mosdepth_raw.log"
-    params:
-        prefix="alignment/{sample}/mosdepth/{sample}_{lb}.raw",
-        targets=config['resources']['qc_targets_bed']
-    threads:
-        4
-    shell:
-        """
-        mosdepth \
-            --threads {threads} \
-            --flag 772 \
-            -n \
-            --by {params.targets} \
-            --thresholds 50,100,250,500,1000 \
+            --thresholds {MD_THRESHOLDS} \
             {params.prefix} \
             {input.bam} &> {log}
         """
@@ -472,7 +452,7 @@ rule write_bam_table:
     input:
         [f"{bam_stem(s)}.bam" for s in SAMPLES]
     output:
-        config['project']['bam_table']
+        config['alignment']['bam_table']
     run:
         with open(output[0],'w') as file:
             for sample in SAMPLES:

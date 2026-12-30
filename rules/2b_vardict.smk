@@ -1,12 +1,12 @@
 import os
 
-OUTDIR = config.get("outdir", "vardict")
+OUTDIR = "vardict"
 
 os.makedirs(f"{OUTDIR}/logs", exist_ok=True)
 
 REF_FASTA = config["reference"]["fasta"]
-TARGETS_BED = config["resources"]["targets_bed"]
-VARDICT_AF_THR = config.get("parameters", {}).get("vardict_af_thr", 0.001)
+TARGETS_BED = config["calls"]["targets_bed"]
+VARDICT_AF_THR = config["calls"].get("vardict_af_thr", 0.001)
 
 def _load_sample_tsv(path):
     samples = {}
@@ -24,9 +24,9 @@ def _load_sample_tsv(path):
     return samples
 
 
-TUMOR_SAMPLES = _load_sample_tsv(config["samples"]["cases_tsv"])
+TUMOR_SAMPLES = _load_sample_tsv(config["calls"]["cases_tsv"])
 if not TUMOR_SAMPLES:
-    raise ValueError(f"No samples found in {config['samples']['cases_tsv']}")
+    raise ValueError(f"No samples found in {config['calls']['cases_tsv']}")
 
 wildcard_constraints:
     sample="|".join(__import__("re").escape(s) for s in TUMOR_SAMPLES)
@@ -65,6 +65,7 @@ rule run_vardict:
             -th {threads} \
             -G {input.ref} \
             -f {VARDICT_AF_THR} \
+            -Q 20 \
             -N {wildcards.sample} \
             -b {input.bam} -c 1 -S 2 -E 3 -g 4 {input.bed} \
         | "$VARDICT_HOME/VarDict/teststrandbias.R" \

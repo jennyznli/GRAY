@@ -20,7 +20,7 @@ SPLICEAI_METRICS=['AG','AL','DG','DL']
 PREDICTORS=[('SIFT','SIFT'),('PolyPhen','PolyPhen'),('REVEL','REVEL')]
 CALLER_TOOLS=['LANCET','MUTECT2','STRELKA2','VARDICT','VARSCAN2']
 # extra FORMAT columns (cohort / single mode)
-FORMAT_COLS=['Sample.F1R2','Sample.F2R1','Sample.AltFwd','Sample.AltRev','FORMAT']
+FORMAT_COLS=['Sample.TotalAD','Sample.F1R2','Sample.F2R1','Sample.AltFwd','Sample.AltRev','FORMAT']
 
 class SampleAnnot:
     @staticmethod
@@ -84,6 +84,7 @@ class SampleAnnot:
             x['Sample.Depth']=f"{c.get('DP',0)}"
             # AF = caller's own FORMAT/AF (differs from our AltDepth/Depth AltFrac); '.' if absent
             x['Sample.AF']=SampleAnnot.first_value(c.get('AF'),'{:.4f}')
+            x['Sample.TotalAD']=SampleAnnot.first_value(c.get('TOTAL_AD'))
             # Mutect2 only ('.' for VarDict)
             x['Sample.F1R2']=SampleAnnot.ref_alt_counts(c.get('F1R2'))
             x['Sample.F2R1']=SampleAnnot.ref_alt_counts(c.get('F2R1'))
@@ -95,9 +96,12 @@ class SampleAnnot:
             x['FORMAT']=c.get('FORMAT','.')
             try:
                 ad=SampleAnnot.AD_check(c.get('AD',[0,0]))
-                x['Sample.AltDepth']=f"{ad[1]}"
+                x['Sample.AltDepth']='.' if c.get('AD_missing') else f"{ad[1]}"
                 dp=c.get('DP',0)
-                x['Sample.AltFrac']=f"{ad[1]/dp:.4f}" if dp else '.'
+                if c.get('has_VAF'):
+                    x['Sample.AltFrac']=SampleAnnot.first_value(c.get('VAF'),'{:.4f}')
+                else:
+                    x['Sample.AltFrac']=f"{ad[1]/dp:.4f}" if dp else '.'
                 x['Sample.Zyg']=f"{SampleAnnot.ZYG_check(c.get('genotype','./.'),ad)}"
 
                 return x if x['Sample.Zyg'] not in ['.','HOM_REF'] else None
@@ -218,6 +222,8 @@ class GnomadAnnot:
         self.fields['MAX_AF']=CSQ.get('MAX_AF','.')
         self.fields['MAX_POPS']=CSQ.get('MAX_AF_POPS','.')
 
+CLINVAR_SOMATIC=['ONC','ONCREVSTAT','ONCDN','ONCCONF','SCI','SCIREVSTAT','SCIDN']
+
 class ClinvarAnnot:
     def clinvar(self,CSQ):
         fields=[
@@ -225,6 +231,7 @@ class ClinvarAnnot:
             ('ClinVar.SIG','ClinVar_CLNSIG'),
             ('ClinVar.REVSTAT','ClinVar_CLNREVSTAT'),
             ('ClinVar.DN','ClinVar_CLNDN'),
+            *[(f'ClinVar.{k}',f'ClinVar_{k}') for k in CLINVAR_SOMATIC],
             ('AutoGVP','ClinVar_AutoGVP')
         ]
         for field,csq_key in fields:
@@ -283,6 +290,16 @@ class LofteeAnnot:
         for field,csq_key in fields:
             self.fields[field]=CSQ.get(csq_key,'.')
 
+class TranscriptEffectAnnot:
+    def transcript_effect(self,CSQ):
+        fields=[
+            ('NMD','NMD'),  # only set when NMD escape is predicted
+            ('UTR5.consequence','5UTR_consequence'),
+            ('UTR5.annotation','5UTR_annotation')
+        ]
+        for field,csq_key in fields:
+            self.fields[field]=CSQ.get(csq_key,'.')
+
 class BasicInfoAnnot:
     def info(self,CSQ):
         fields=[
@@ -312,46 +329,10 @@ class BasicInfoAnnot:
             elif field in ['EXON','INTRON']:
                 value=value.replace('/','|')
             self.fields[field]=value
-        self.fields['Variant.LoF_level']='.'
-
-# Gln/Glu deletions/duplications
-POLYQE_RE=re.compile(r'p\.[GQ]l[nu][0-9]+(?:_[GQ]l[nu][0-9]+)?(?:del|dup)')
-
-class LofLevelAnnot:
-    def lof_level(self):
-        f=self.fields
-        autogvp=f['AutoGVP'].lower()
-        loftee=f['LOFTEE.lof']
-        vc=f['Variant.Consequence']
-        missing=autogvp in ['','.']
-
-        def spliceai_high():
-            scores=[f['SpliceAI.DS_AG'],f['SpliceAI.DS_AL'],f['SpliceAI.DS_DG'],f['SpliceAI.DS_DL']]
-            return any(float(s)>0.5 for s in scores if s not in ['','.'])
-
-        def is_polyQE_indel():
-            return 'inframe' in vc and bool(POLYQE_RE.match(f['HGVSp']))
-
-        if ('benign' in autogvp or 'benign' in f['ClinVar.SIG'].lower()
-                or 'protein_coding' not in f['Bio.type'].lower()):
-            level='4'
-        elif f['MANE.Select'] in ['','.'] and f['MANE.PlusClinical'] in ['','.']:
-            level='3'
-        elif 'pathogenic' in autogvp or (missing and loftee=='HC'):
-            level='1'
-        elif ((missing or 'uncertain' in autogvp) and loftee!='LC' and not is_polyQE_indel()
-                and (loftee=='HC'
-                     or ('missense' in vc and f['AM.class'].lower()=='likely_pathogenic')
-                     or spliceai_high())):
-            level='2'
-        else:
-            level='3'
-        f['Variant.LoF_level']=level
-
 
 class VEPannotation(BasicInfoAnnot,MANEAnnot,GnomadAnnot,ClinvarAnnot,SpliceAIAnnot,
-                   PredictionAnnot,AlphaMissenseAnnot,MaveDBAnnot,LofteeAnnot,
-                   SampleAnnot,TumorNormalAnnot,LofLevelAnnot):
+                   PredictionAnnot,AlphaMissenseAnnot,MaveDBAnnot,LofteeAnnot,TranscriptEffectAnnot,
+                   SampleAnnot,TumorNormalAnnot):
     """
     Main class for parsing VEP-annotated VCF files.
 
@@ -458,6 +439,10 @@ class VEPannotation(BasicInfoAnnot,MANEAnnot,GnomadAnnot,ClinvarAnnot,SpliceAIAn
                     'F2R1':call.data.get('F2R1'),
                     'SB':call.data.get('SB'),
                     'ALD':call.data.get('ALD'),
+                    'VAF':call.data.get('VAF'),
+                    'has_VAF':'VAF' in call.data,
+                    'TOTAL_AD':call.data.get('TOTAL_AD'),
+                    'AD_missing':call.data.get('AD') is None,
                     'FORMAT':SampleAnnot.format_string(call.data)
                 })
             
@@ -499,7 +484,7 @@ def report_header(tumor_normal=False,no_caller=False):
         header=['Sample.ID','Chr','Start','REF','ALT','FILTER','ID']
 
     # Core annotation headers
-    header+=['Gene','Gene.Accession','Variant.LoF_level','Variant.Category','Variant.Class','Variant.Consequence',
+    header+=['Gene','Gene.Accession','Variant.Category','Variant.Class','Variant.Consequence',
             'HGVSc','HGVSp','Feature.Type','Feature.Accession','Bio.type','Existing.variation',
             'EXON','INTRON','STRAND','cDNA.position','CDS.position','Protein.position','Amino.acids','Codons',
             'MANE.Select','MANE.PlusClinical']
@@ -515,7 +500,9 @@ def report_header(tumor_normal=False,no_caller=False):
     # All additional annotations
     header+=['AutoGVP',  # AutoGVP
             'ClinVar','ClinVar.SIG','ClinVar.REVSTAT','ClinVar.DN',  # ClinVar
+            *[f'ClinVar.{k}' for k in CLINVAR_SOMATIC],  # ClinVar somatic: oncogenicity + clinical impact
             'LOFTEE.lof','LOFTEE.filter','LOFTEE.flags','LOFTEE.info',  # LOFTEE
+            'NMD','UTR5.consequence','UTR5.annotation',  # NMD plugin, UTRAnnotator
             *[col for col,_ in GNOMAD_CACHE_FIELDS],'MAX_AF','MAX_POPS',  # gnomAD + VEP max over all AF sources
             'SpliceAI.DS_AG','SpliceAI.DS_AL','SpliceAI.DS_DG','SpliceAI.DS_DL',  # SpliceAI
             'AM.class','AM.pathogenicity',  # AlphaMissense
@@ -605,7 +592,7 @@ def process_annotation(vep_data,csq_dict,tumor_normal,single,tumor,normal,sample
     vep_data.alphamissense(csq_dict)
     vep_data.mavedb(csq_dict)
     vep_data.loftee(csq_dict)
-    vep_data.lof_level()
+    vep_data.transcript_effect(csq_dict)
     
     # Set sample IDs based on mode
     if tumor_normal and vep_data.calls:

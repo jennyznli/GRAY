@@ -1,8 +1,3 @@
-"""
-Tumor-only Mutect2 calling, no scatter
-output: one VCF and index w filtering applied
-"""
-
 import os
 import re
 
@@ -11,32 +6,28 @@ import re
 # ---------------------------------------------------------------------------
 
 REF_FASTA = config["reference"]["fasta"]
-REF_FAI = config["reference"]["fai"]
-REF_DICT = config["reference"]["dict"]
+REF_FAI = REF_FASTA + ".fai"
+REF_DICT = os.path.splitext(REF_FASTA)[0] + ".dict"   # x.fasta -> x.dict
 
-GNOMAD = config["resources"]["gnomad"]
-VARIANTS_FOR_CONTAMINATION = config["resources"]["variants_for_contamination"]
-TARGETS_BED = config["resources"]["targets_bed"]
-MASKED_INTERVALS = config["resources"].get("masked_intervals", "") or ""
+GNOMAD = config["calls"]["gnomad"]
+VARIANTS_FOR_CONTAMINATION = config["calls"]["variants_for_contamination"]
+TARGETS_BED = config["calls"]["targets_bed"]
+MASKED_INTERVALS = config["calls"].get("masked_intervals", "") or ""
 
-PON_CFG = config["pon"]
-PARAMS = config["parameters"]
+PARAMS = config["calls"]
 
-USE_PON = bool(PON_CFG.get("use_pon", True))
-EXISTING_PON = (PON_CFG.get("existing_pon_vcf") or "").strip()
-BUILD_PON = USE_PON and not bool(EXISTING_PON)
-PON_VCF = EXISTING_PON if EXISTING_PON else f"mutect2/pon/{PON_CFG['name']}.vcf.gz"
+USE_PON = config["calls"]["pon"]
+if not isinstance(USE_PON, bool):
+    raise ValueError(f"config calls.pon must be true or false, got {USE_PON!r}")
+EXISTING_PON = (config["calls"].get("pon_vcf") or "").strip()   # optional prebuilt PoN; else built from calls.normals_tsv
+BUILD_PON = USE_PON and not EXISTING_PON
+if BUILD_PON and not config["calls"].get("normals_tsv"):
+    raise ValueError("calls.pon: true needs calls.normals_tsv (to build a PoN) or calls.pon_vcf (existing PoN)")
+PON_VCF = EXISTING_PON or "mutect2/pon/mutect2.vcf.gz"
 
 MASKED_ARG = f"-XL {MASKED_INTERVALS}" if MASKED_INTERVALS else ""
 
-ANALYSIS_CFG = config.get("analysis") or {}
-ANALYSIS_LABEL = ANALYSIS_CFG.get("label")
-if not ANALYSIS_LABEL:
-    raise ValueError(
-        "config['analysis']['label'] is required (e.g. 'with_pon' / 'without_pon') -- "
-        "keeps different with/without-PoN comparison runs from overwriting each other's "
-        "mutect2/calls/ output"
-    )
+ANALYSIS_LABEL = "pon" if USE_PON else "no_pon"
 
 TUMOR_DIR = f"mutect2/calls/{ANALYSIS_LABEL}"
 PON_NORMAL_DIR = "mutect2/pon/normals"
@@ -61,8 +52,8 @@ def _load_sample_tsv(path):
             samples[sample_id] = path_
     return samples
 
-NORMAL_SAMPLES = _load_sample_tsv(config["samples"]["normals_tsv"]) if BUILD_PON else {}
-TUMOR_SAMPLES = _load_sample_tsv(config["samples"]["cases_tsv"])
+NORMAL_SAMPLES = _load_sample_tsv(config["calls"]["normals_tsv"]) if BUILD_PON else {}
+TUMOR_SAMPLES = _load_sample_tsv(config["calls"]["cases_tsv"])
 
 _overlap = set(NORMAL_SAMPLES) & set(TUMOR_SAMPLES)
 if _overlap:
@@ -73,12 +64,12 @@ SAMPLE_PATH = {**NORMAL_SAMPLES, **TUMOR_SAMPLES}
 if BUILD_PON and not NORMAL_SAMPLES:
     raise ValueError(
         "PoN construction requested, but no normal samples were loaded "
-        "from samples.normals_tsv"
+        "from calls.normals_tsv"
     )
 
 if not TUMOR_SAMPLES:
     raise ValueError(
-        "No tumor samples were loaded from samples.cases_tsv"
+        "No tumor samples were loaded from calls.cases_tsv"
     )
 
 wildcard_constraints:

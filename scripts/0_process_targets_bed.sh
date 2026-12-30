@@ -1,15 +1,26 @@
 #!/bin/bash
 set -euo pipefail
 
-# inputs
-PREFIX="IDT-Target-HYB-PreCancer.hg38"
-RAW_TARGETS="/home/jennyzli/jenny/29-gray/input/Targets-XGEN.FB037FC25D2F4BA7A4BBF676810B2ED6.bed"
-RAW_PROBES="/home/jennyzli/jenny/29-gray/input/Probes-XGEN.FB037FC25D2F4BA7A4BBF676810B2ED6.bed"
-REF_FASTA="/home/jennyzli/resources/Genomes/Human/hg38/fa/Homo_sapiens_assembly38.fasta"
+# Panel BED -> merged BEDs + interval lists; inputs + reference come from the config
+#   bash scripts/0_process_targets_bed.sh [config/config.yaml]   (from the project dir)
+
+CONFIG="${1:-config/config.yaml}"
+VARS=$(python3 - "$CONFIG" <<'PY'
+import shlex, sys, yaml
+c = yaml.safe_load(open(sys.argv[1]))
+p = c["panel"]
+for k, v in {"PREFIX": p["prefix"], "RAW_TARGETS": p["raw_targets"], "RAW_PROBES": p["raw_probes"],
+             "SLOP_BP": p["slop_bp"], "REF_FASTA": c["reference"]["fasta"]}.items():
+    print(f"{k}={shlex.quote(str(v))}")
+PY
+)
+eval "$VARS"
+OUTDIR="bed"
 REF_FAI="${REF_FASTA}.fai"
 REF_DICT="${REF_FASTA%.fasta}.dict"
-SLOP_BP=50
-OUTDIR="/home/jennyzli/jenny/29-gray/bed"
+for f in "$RAW_TARGETS" "$RAW_PROBES" "$REF_FASTA" "$REF_FAI" "$REF_DICT"; do
+  [[ -s "$f" ]] || { echo "ERROR: missing $f" >&2; exit 1; }
+done
 
 # ---------------------
 

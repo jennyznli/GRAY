@@ -9,8 +9,8 @@ output:
       collapsed: false
 date: "`r Sys.Date()`"
 params:
-  dir: "filter"                      # {dir}/{caller}/sequence.csv + sequence_removed.csv (absolute path when rendering)
-  callers: "mutect2_no_pon,vardict"
+  dir: "calls"                       # {dir}/{caller}/sequence.csv + sequence_removed.csv (absolute path when rendering)
+  callers: "mutect2,vardict"
   min_ad_snv: 5
   min_ad_indel: 10
   strand_min: 0.1

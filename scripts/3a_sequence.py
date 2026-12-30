@@ -1,19 +1,16 @@
 """
-Sequence-level filters + flags on one caller's cohort VEP csv. 
+Sequence-level filters + flags on one caller's calls.csv (3_vcf_calls.py).
 
-    python scripts/sequence.py 
-        -i mutect2/all_samples.mutect2.no_pon.vep.csv \
-        -o filter/mutect2_no_pon/sequence.csv 
-        --removed filter/mutect2_no_pon/sequence_removed.csv \
-        --stats reports/filter/sequence_stats.mutect2_no_pon.tsv \
-        --genes input/IDT-Target-HYB-PreCancer.genes.txt 
+    python scripts/3a_sequence.py -i calls/mutect2/calls.csv -o calls/mutect2/sequence.csv \
+        --removed calls/mutect2/sequence_removed.csv --stats reports/calls/sequence_stats.mutect2.tsv \
         --targets-bed <slop50 merged bed>
 
 Removed (-> --removed, + removed_at = the step it failed):
-  01  Gene in --genes, Bio.type == protein_coding, AltFrac / Depth / AltDepth present, on --targets-bed
-  02  Sample.Depth >= --min-dp
-  03  REF and ALT <= --max-len bp
-  04  Sample.F1R2 alt >= 1 and Sample.F2R1 alt >= 1 (Mutect2 only)
+  01  on --targets-bed
+  02  AltFrac / Depth / AltDepth present (missing = '.', '', NA)
+  03  Sample.Depth >= --min-dp
+  04  REF and ALT <= --max-len bp
+  05  Sample.F1R2 alt >= 1 and Sample.F2R1 alt >= 1 (Mutect2 only)
 
 Flags 
   pass_minad   Sample.AltDepth >= --min-ad-snv, or >= --min-ad-indel when len(REF) != len(ALT)
@@ -24,7 +21,7 @@ import bisect
 import argparse
 from collections import Counter,defaultdict
 
-STEPS=['s01_target_coding','s02_dp','s03_indel_len','s04_alt_orientation']
+STEPS=['s01_on_target','s02_missing','s03_dp','s04_indel_len','s05_alt_orientation']
 VALUE_COLS=('Sample.AltFrac','Sample.Depth','Sample.AltDepth')
 
 
@@ -82,11 +79,10 @@ def on_target(x,bed):
 
 def main(argv=None):
     p=argparse.ArgumentParser()
-    p.add_argument('-i','--input',required=True,help='cohort vep csv')
+    p.add_argument('-i','--input',required=True,help='calls.csv')
     p.add_argument('-o','--output',required=True)
     p.add_argument('--removed',required=True,help='rows that fail a step')
     p.add_argument('--stats',required=True)
-    p.add_argument('--genes',default='',help='one gene per line; "" = no restriction')
     p.add_argument('--targets-bed',default='',help='"" = no restriction')
     p.add_argument('--min-dp',type=float,default=100)
     p.add_argument('--max-len',type=int,default=100)
@@ -95,10 +91,6 @@ def main(argv=None):
     p.add_argument('--strand-min',type=float,default=0.1)
     a=p.parse_args(argv)
 
-    genes=None
-    if a.genes:
-        with open(a.genes) as fh:
-            genes={l.strip() for l in fh if l.strip() and not l.startswith('#')}
     bed=load_bed(a.targets_bed) if a.targets_bed else None
 
     n=Counter()
@@ -112,9 +104,8 @@ def main(argv=None):
             n['input']+=1
             dp,ad=num(x['Sample.Depth']),num(x['Sample.AltDepth'])
             f1,f2=pair(x.get('Sample.F1R2')),pair(x.get('Sample.F2R1'))
-            # genes is in list (if given) and protein coding 
-            ok=[(genes is None or x['Gene'] in genes) and x['Bio.type']=='protein_coding'
-                and all(num(x[c]) is not None for c in VALUE_COLS) and on_target(x,bed),
+            ok=[on_target(x,bed),
+                all(num(x[c]) is not None for c in VALUE_COLS),
                 dp is not None and dp>=a.min_dp,
                 # max length of REF or ALT is less than 100  
                 max(len(x['REF']),len(x['ALT']))<=a.max_len,
